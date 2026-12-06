@@ -202,6 +202,8 @@ jobs:
       - name: Fix Redmi A1 4.19 namespace, cpio & MTK Werror
         run: |
           sed -i 's/mntput_noexpire(/mntput_no_expire(/g' kernel_workspace/android-kernel/fs/namespace.c
+          sed -i 's/inline void uclamp_se_set(/void uclamp_se_set(/g' kernel_workspace/android-kernel/kernel/sched/sched.h
+          sed -i 's/inline void ksm_flock(/void ksm_flock(/g' kernel_workspace/android-kernel/include/linux/keyslot-manager.h
           mkdir -p kernel_workspace/android-kernel/tools/build
           ln -sf "$(command -v cpio)" kernel_workspace/android-kernel/tools/build/cpio
           find kernel_workspace/android-kernel/drivers/misc/mediatek -name "Makefile" -exec sed -i 's/-Werror[=a-zA-Z0-9_-]*//g' {} +
