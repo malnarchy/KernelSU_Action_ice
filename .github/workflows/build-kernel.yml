@@ -228,7 +228,17 @@ jobs:
           mkdir -p kernel_workspace/android-kernel/tools/build
           ln -sf "$(command -v cpio)" kernel_workspace/android-kernel/tools/build/cpio
           find kernel_workspace/android-kernel/drivers/misc/mediatek -name "Makefile" -exec sed -i 's/-Werror[^ ]*//g' {} +
+          find kernel_workspace/android-kernel/arch/arm -name "*.S" -exec sed -E -i 's/,[[:space:]]*#alloc,[[:space:]]*#execinstr/,"ax"/g; s/,[[:space:]]*#alloc,[[:space:]]*#write/,"aw"/g; s/,[[:space:]]*#alloc/,"a"/g' {} +
+          cat << 'EOF' >> kernel_workspace/android-kernel/init/main.c
 
+          int fts_set_proximity_switch(int enable);
+          void nvt_ts_esd_resume(void);
+          unsigned int get_boot_mode(void);
+          int __attribute__((weak)) fts_set_proximity_switch(int enable) { return 0; }
+          void __attribute__((weak)) nvt_ts_esd_resume(void) {}
+          unsigned int __attribute__((weak)) get_boot_mode(void) { return 0; }
+          EOF
+          
       - name: Cache ccache
         if: env.ENABLE_CCACHE == 'true' && env.DRY_RUN != 'true'
         uses: actions/cache@v4
