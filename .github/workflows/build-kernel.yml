@@ -211,6 +211,12 @@ jobs:
       - name: Apply kernel patches
         run: bash scripts/patches.sh all
 
+      - name: Fix Redmi A1 4.19 namespace & cpio paths
+        run: |
+          sed -i 's/mntput_noexpire(/mntput_no_expire(/g' kernel_workspace/android-kernel/fs/namespace.c
+          mkdir -p kernel_workspace/android-kernel/tools/build
+          ln -sf "$(command -v cpio)" kernel_workspace/android-kernel/tools/build/cpio
+
       - name: Cache ccache
         if: env.ENABLE_CCACHE == 'true' && env.DRY_RUN != 'true'
         uses: actions/cache@v4
