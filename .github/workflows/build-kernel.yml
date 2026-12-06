@@ -226,10 +226,10 @@ jobs:
         run: |
           sed -i 's/mntput_noexpire(/mntput_no_expire(/g' kernel_workspace/android-kernel/fs/namespace.c
           sed -i 's/inline void ksm_flock(/void ksm_flock(/g' kernel_workspace/android-kernel/include/linux/keyslot-manager.h
-          sed -i "/^export KBUILD_CFLAGS/i KBUILD_CFLAGS += \$(call cc-option,-fpermissive,)" kernel_workspace/android-kernel/Makefile
+          sed -i "/^NOSTDINC_FLAGS/i KBUILD_CFLAGS += -fpermissive -Wno-error" kernel_workspace/android-kernel/Makefile
           mkdir -p kernel_workspace/android-kernel/tools/build
           ln -sf "$(command -v cpio)" kernel_workspace/android-kernel/tools/build/cpio
-          find kernel_workspace/android-kernel/drivers/misc/mediatek -name "Makefile" -exec sed -i 's/-Werror[^ ]*//g' {} +
+          find kernel_workspace/android-kernel/kernel kernel_workspace/android-kernel/drivers/misc/mediatek -name "Makefile" -exec sed -i 's/-Werror[^ ]*//g' {} +
           find kernel_workspace/android-kernel/arch/arm -name "*.S" -exec sed -E -i 's/,[[:space:]]*#alloc,[[:space:]]*#execinstr/,"ax"/g; s/,[[:space:]]*#alloc,[[:space:]]*#write/,"aw"/g; s/,[[:space:]]*#alloc/,"a"/g' {} +
           printf '\n%s\n' \
             'int fts_set_proximity_switch(int enable);' \
