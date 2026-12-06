@@ -224,9 +224,10 @@ jobs:
 
       - name: Fix Redmi A1 4.19 namespace & cpio paths
         run: |
-          sed -i 's/mntput_noexpire(/mntput_no_expire(/g' kernel_workspace/android-kernel/fs/namespace.c
+         sed -i 's/mntput_noexpire(/mntput_no_expire(/g' kernel_workspace/android-kernel/fs/namespace.c
           sed -i 's/inline void ksm_flock(/void ksm_flock(/g' kernel_workspace/android-kernel/include/linux/keyslot-manager.h
-          sed -i "/^NOSTDINC_FLAGS/i KBUILD_CFLAGS += -fpermissive -Wno-error" kernel_workspace/android-kernel/Makefile
+          sed -i 's/-Werror[^ ]*//g' kernel_workspace/android-kernel/Makefile kernel_workspace/android-kernel/scripts/Makefile.extrawarn
+          printf '\n%s\n' 'KBUILD_CFLAGS += -fpermissive -w' >> kernel_workspace/android-kernel/Makefile
           mkdir -p kernel_workspace/android-kernel/tools/build
           ln -sf "$(command -v cpio)" kernel_workspace/android-kernel/tools/build/cpio
           find kernel_workspace/android-kernel/kernel kernel_workspace/android-kernel/drivers/misc/mediatek -name "Makefile" -exec sed -i 's/-Werror[^ ]*//g' {} +
