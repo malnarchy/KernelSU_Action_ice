@@ -226,7 +226,7 @@ jobs:
         run: |
           sed -i 's/mntput_noexpire(/mntput_no_expire(/g' kernel_workspace/android-kernel/fs/namespace.c
           sed -i 's/inline void ksm_flock(/void ksm_flock(/g' kernel_workspace/android-kernel/include/linux/keyslot-manager.h
-          sed -i '/^export KBUILD_CFLAGS/i KBUILD_CFLAGS += $(call cc-option,-fpermissive,)' kernel_workspace/android-kernel/Makefile
+          sed -i "/^export KBUILD_CFLAGS/i KBUILD_CFLAGS += \$(call cc-option,-fpermissive,)" kernel_workspace/android-kernel/Makefile
           mkdir -p kernel_workspace/android-kernel/tools/build
           ln -sf "$(command -v cpio)" kernel_workspace/android-kernel/tools/build/cpio
           find kernel_workspace/android-kernel/drivers/misc/mediatek -name "Makefile" -exec sed -i 's/-Werror[^ ]*//g' {} +
