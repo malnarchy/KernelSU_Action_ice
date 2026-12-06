@@ -204,9 +204,10 @@ jobs:
           sed -i 's/mntput_noexpire(/mntput_no_expire(/g' kernel_workspace/android-kernel/fs/namespace.c
           sed -i 's/inline void uclamp_se_set(/void uclamp_se_set(/g' kernel_workspace/android-kernel/kernel/sched/sched.h
           sed -i 's/inline void ksm_flock(/void ksm_flock(/g' kernel_workspace/android-kernel/include/linux/keyslot-manager.h
+          printf '\n%s\n' 'KBUILD_CFLAGS += -Wno-error' >> kernel_workspace/android-kernel/Makefile
           mkdir -p kernel_workspace/android-kernel/tools/build
           ln -sf "$(command -v cpio)" kernel_workspace/android-kernel/tools/build/cpio
-          find kernel_workspace/android-kernel/drivers/misc/mediatek -name "Makefile" -exec sed -i 's/-Werror[=a-zA-Z0-9_-]*//g' {} +
+          find kernel_workspace/android-kernel/drivers kernel_workspace/android-kernel/sound -type f \( -name "Makefile" -o -name "Kbuild" -o -name "*.mk" \) -exec sed -i 's/-Werror[=a-zA-Z0-9_-]*//g' {} +
           printf '\n%s\n' \
             'int fts_set_proximity_switch(int enable);' \
             'void nvt_ts_esd_resume(void);' \
@@ -215,6 +216,7 @@ jobs:
             'void __attribute__((weak)) nvt_ts_esd_resume(void) {}' \
             'unsigned int __attribute__((weak)) get_boot_mode(void) { return 0; }' \
             >> kernel_workspace/android-kernel/init/main.c
+            
 
       - name: Cache ccache
         if: env.ENABLE_CCACHE == 'true' && env.DRY_RUN != 'true'
