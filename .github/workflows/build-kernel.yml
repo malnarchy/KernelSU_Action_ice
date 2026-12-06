@@ -2,9 +2,6 @@ name: Build Kernel
 
 on:
   workflow_dispatch:
-    # GitHub allows at most 10 workflow_dispatch inputs, so these are the knobs
-    # worth changing per-run. Everything else lives in the config file selected
-    # by `config`, or via workflow_call.
     inputs:
       config:
         description: "Config file to build (path, relative to the repo root)"
@@ -14,7 +11,7 @@ on:
       ksu_variant:
         description: "KernelSU variant"
         required: false
-        default: "config"
+        default: "resukisu"
         type: choice
         options:
           - config
@@ -33,7 +30,7 @@ on:
       hook_mode:
         description: "Syscall hook mechanism"
         required: false
-        default: "config"
+        default: "auto"
         type: choice
         options: [config, auto, kprobes, manual, tracepoint, syscall, none]
       susfs:
@@ -74,11 +71,11 @@ on:
   workflow_call:
     inputs:
       config:               { required: false, default: "config.env", type: string }
-      ksu_variant:          { required: false, default: "config",     type: string }
+      ksu_variant:          { required: false, default: "resukisu",   type: string }
       ksu_ref:              { required: false, default: "",           type: string }
-      hook_mode:            { required: false, default: "config",     type: string }
+      hook_mode:            { required: false, default: "auto",       type: string }
       susfs:                { required: false, default: "config",     type: string }
-      path_umount:          { required: false, default: "config",     type: string }
+      path_umount:          { required: false, default: "true",       type: string }
       hide_stuff:           { required: false, default: "config",     type: string }
       kpm:                  { required: false, default: "config",     type: string }
       lxc:                  { required: false, default: "config",     type: string }
@@ -96,7 +93,6 @@ on:
       TG_THREAD_ID:        { required: false }
       DISCORD_WEBHOOK_URL: { required: false }
 
-# Only one build per ref + config at a time; a newer run supersedes an older one.
 concurrency:
   group: build-kernel-${{ github.ref }}-${{ inputs.config }}
   cancel-in-progress: true
@@ -106,8 +102,10 @@ permissions:
 
 jobs:
   build:
-    name: Build ${{ inputs.config }}
+    name: Build Redmi A1 Ubuntu 20.04 (${{ inputs.config }})
     runs-on: ubuntu-latest
+    container:
+      image: ubuntu:20.04
     timeout-minutes: 120
     outputs:
       device: ${{ steps.meta.outputs.device }}
@@ -137,7 +135,7 @@ jobs:
       IN_KSU_REF: ${{ inputs.ksu_ref }}
       IN_KSU_HOOK_MODE: ${{ inputs.hook_mode }}
       IN_ENABLE_SUSFS: ${{ inputs.susfs }}
-      IN_ENABLE_PATH_UMOUNT: ${{ inputs.path_umount }}
+      IN_ENABLE_PATH_UMOUNT: ${{ inputs.path_umount || 'true' }}
       IN_ENABLE_HIDE_STUFF: ${{ inputs.hide_stuff }}
       IN_ENABLE_KPM: ${{ inputs.kpm }}
       IN_ENABLE_LXC: ${{ inputs.lxc }}
@@ -150,44 +148,23 @@ jobs:
       IN_ENABLE_NOTIFICATIONS: ${{ inputs.enable_notifications }}
 
     steps:
+      - name: Install container prerequisites
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y --no-install-recommends \
+            bc bison build-essential ca-certificates ccache cpio curl \
+            device-tree-compiler file flex gawk gcc-arm-linux-gnueabi git \
+            libelf-dev libncurses-dev libssl-dev libxml2 libxml2-utils lz4 \
+            make patch perl python3 python-is-python3 rsync tar unzip wget \
+            xz-utils zip zstd
+          update-ca-certificates
+          mkdir -p "$WORKSPACE"
+
       - uses: actions/checkout@v4
 
       - name: Resolve configuration
         run: bash scripts/config.sh
-
-      - name: Free up disk space
-        if: env.REMOVE_UNUSED_PACKAGES == 'true' && env.DRY_RUN != 'true'
-        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
-        with:
-          tool-cache: true
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          swap-storage: false
-
-      - name: Ensure swap space
-        if: env.DRY_RUN != 'true'
-        run: |
-          total_swap_mb=$(free -m | awk '/^Swap:/ {print $2}')
-          if [ "${total_swap_mb:-0}" -lt 8192 ]; then
-            sudo fallocate -l 8G /mnt/ksu-swapfile
-            sudo chmod 600 /mnt/ksu-swapfile
-            sudo mkswap /mnt/ksu-swapfile
-            sudo swapon /mnt/ksu-swapfile
-          fi
-          free -h
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ccache cpio curl device-tree-compiler flex \
-            gawk gcc-arm-linux-gnueabi git libelf-dev libssl-dev \
-            libxml2-utils lz4 make python3 python-is-python3 rsync unzip zip \
-            zstd libncurses-dev
-          mkdir -p "$WORKSPACE"
 
       - name: Cache toolchains
         if: env.ENABLE_TOOLCHAIN_CACHE == 'true' && env.DRY_RUN != 'true'
@@ -197,12 +174,12 @@ jobs:
             kernel_workspace/clang
             kernel_workspace/gcc-64
             kernel_workspace/gcc-32
-          key: toolchain-${{ env.USE_GCC_COMPILER }}-${{ env.USE_CUSTOM_CLANG }}-${{ env.CLANG_BRANCH }}-${{ env.CLANG_VERSION }}-${{ env.CUSTOM_CLANG_SOURCE }}-${{ env.ENABLE_GCC_ARM64 }}-${{ env.ENABLE_GCC_ARM32 }}-${{ env.USE_CUSTOM_GCC_64 }}-${{ env.USE_CUSTOM_GCC_32 }}
+          key: toolchain-u2004-${{ env.USE_GCC_COMPILER }}-${{ env.USE_CUSTOM_CLANG }}-${{ env.CLANG_BRANCH }}-${{ env.CLANG_VERSION }}-${{ env.CUSTOM_CLANG_SOURCE }}-${{ env.ENABLE_GCC_ARM64 }}-${{ env.ENABLE_GCC_ARM32 }}-${{ env.USE_CUSTOM_GCC_64 }}-${{ env.USE_CUSTOM_GCC_32 }}
 
       - name: Set up toolchain
         run: bash scripts/toolchain.sh
 
-      - name: Link 32-bit ARM GCC compiler
+      - name: Link Ubuntu 20.04 32-bit ARM GCC 9.4 compiler
         run: |
           mkdir -p kernel_workspace/gcc-64/bin kernel_workspace/gcc-32/bin
           for tool in gcc ld as ar nm objcopy objdump strip readelf size strings addr2line; do
@@ -211,7 +188,7 @@ jobs:
               ln -sf "/usr/bin/arm-linux-gnueabi-$tool" "kernel_workspace/gcc-32/bin/arm-linux-androideabi-$tool"
             fi
           done
-        
+
       - name: Fetch kernel source
         run: bash scripts/source.sh
 
@@ -222,16 +199,12 @@ jobs:
       - name: Apply kernel patches
         run: bash scripts/patches.sh all
 
-      - name: Fix Redmi A1 4.19 namespace & cpio paths
+      - name: Fix Redmi A1 4.19 namespace, cpio & MTK Werror
         run: |
-         sed -i 's/mntput_noexpire(/mntput_no_expire(/g' kernel_workspace/android-kernel/fs/namespace.c
-          sed -i 's/inline void ksm_flock(/void ksm_flock(/g' kernel_workspace/android-kernel/include/linux/keyslot-manager.h
-          sed -i 's/-Werror[=a-zA-Z0-9_-]*//g' kernel_workspace/android-kernel/Makefile kernel_workspace/android-kernel/scripts/Makefile.extrawarn
-          printf '\n%s\n' 'KBUILD_CFLAGS += -fpermissive -w' >> kernel_workspace/android-kernel/Makefile
+          sed -i 's/mntput_noexpire(/mntput_no_expire(/g' kernel_workspace/android-kernel/fs/namespace.c
           mkdir -p kernel_workspace/android-kernel/tools/build
           ln -sf "$(command -v cpio)" kernel_workspace/android-kernel/tools/build/cpio
-          find kernel_workspace/android-kernel/kernel kernel_workspace/android-kernel/drivers/misc/mediatek -name "Makefile" -exec sed -i 's/-Werror[=a-zA-Z0-9_-]*//g' {} +
-          find kernel_workspace/android-kernel/arch/arm -name "*.S" -exec sed -E -i 's/,[[:space:]]*#alloc,[[:space:]]*#execinstr/,"ax"/g; s/,[[:space:]]*#alloc,[[:space:]]*#write/,"aw"/g; s/,[[:space:]]*#alloc/,"a"/g' {} +
+          find kernel_workspace/android-kernel/drivers/misc/mediatek -name "Makefile" -exec sed -i 's/-Werror[=a-zA-Z0-9_-]*//g' {} +
           printf '\n%s\n' \
             'int fts_set_proximity_switch(int enable);' \
             'void nvt_ts_esd_resume(void);' \
@@ -240,16 +213,16 @@ jobs:
             'void __attribute__((weak)) nvt_ts_esd_resume(void) {}' \
             'unsigned int __attribute__((weak)) get_boot_mode(void) { return 0; }' \
             >> kernel_workspace/android-kernel/init/main.c
-            
+
       - name: Cache ccache
         if: env.ENABLE_CCACHE == 'true' && env.DRY_RUN != 'true'
         uses: actions/cache@v4
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-${{ env.DEVICE }}-${{ env.ARCH }}-${{ env.KSU_VARIANT }}-${{ env.KERNEL_VERSION }}-${{ env.CLANG_VERSION }}-${{ github.run_id }}
+          key: ccache-u2004-${{ env.DEVICE }}-${{ env.ARCH }}-${{ env.KSU_VARIANT }}-${{ env.KERNEL_VERSION }}-${{ github.run_id }}
           restore-keys: |
-            ccache-${{ env.DEVICE }}-${{ env.ARCH }}-${{ env.KSU_VARIANT }}-${{ env.KERNEL_VERSION }}-${{ env.CLANG_VERSION }}-
-            ccache-${{ env.DEVICE }}-${{ env.ARCH }}-${{ env.KSU_VARIANT }}-${{ env.KERNEL_VERSION }}-
+            ccache-u2004-${{ env.DEVICE }}-${{ env.ARCH }}-${{ env.KSU_VARIANT }}-${{ env.KERNEL_VERSION }}-
+            ccache-u2004-${{ env.DEVICE }}-${{ env.ARCH }}-${{ env.KSU_VARIANT }}-
 
       - name: Build kernel
         run: bash scripts/build.sh all
@@ -335,8 +308,6 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: bash scripts/notify.sh
 
-  # Publishing is a separate job so the build itself runs with a read-only
-  # token; only this job gets contents:write, and only when asked for.
   release:
     name: Publish release
     needs: build
@@ -385,3 +356,4 @@ jobs:
 
             Flash the AnyKernel3 zip from a custom recovery. Verify artifacts against `SHA256SUMS`.
           files: release/*
+          
