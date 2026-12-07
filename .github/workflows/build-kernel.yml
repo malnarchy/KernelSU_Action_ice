@@ -1,363 +1,65 @@
-name: Build Kernel
+name: Build Redmi A1 (ice) ReSukiSU GCC 4.9
 
 on:
   workflow_dispatch:
-    inputs:
-      config:
-        description: "Config file to build (path, relative to the repo root)"
-        required: false
-        default: "config.env"
-        type: string
-      ksu_variant:
-        description: "KernelSU variant"
-        required: false
-        default: "resukisu"
-        type: choice
-        options:
-          - config
-          - none
-          - kernelsu
-          - kernelsu-next
-          - sukisu-nova
-          - resukisu
-          - rsuntk
-          - custom
-      ksu_ref:
-        description: "KernelSU branch/tag/commit (blank = best default for your kernel)"
-        required: false
-        default: ""
-        type: string
-      hook_mode:
-        description: "Syscall hook mechanism"
-        required: false
-        default: "auto"
-        type: choice
-        options: [config, auto, kprobes, manual, tracepoint, syscall, none]
-      susfs:
-        description: "Apply SUSFS (mount/root hiding)"
-        required: false
-        default: "config"
-        type: choice
-        options: [config, "true", "false"]
-      lxc:
-        description: "Enable LXC container kernel support"
-        required: false
-        default: "config"
-        type: choice
-        options: [config, "true", "false"]
-      docker:
-        description: "Enable Docker container kernel support"
-        required: false
-        default: "config"
-        type: choice
-        options: [config, "true", "false"]
-      extra_defconfig:
-        description: "Extra defconfig lines, space separated (e.g. CONFIG_TMPFS_XATTR=y)"
-        required: false
-        default: ""
-        type: string
-      dry_run:
-        description: "Dry-run preflight only (patches + effective .config check, skip compile)"
-        required: false
-        default: "config"
-        type: choice
-        options: [config, "true", "false"]
-      publish_release:
-        description: "Publish the build as a GitHub Release"
-        required: false
-        default: false
-        type: boolean
-
-  workflow_call:
-    inputs:
-      config:               { required: false, default: "config.env", type: string }
-      ksu_variant:          { required: false, default: "resukisu",   type: string }
-      ksu_ref:              { required: false, default: "",           type: string }
-      hook_mode:            { required: false, default: "auto",       type: string }
-      susfs:                { required: false, default: "config",     type: string }
-      path_umount:          { required: false, default: "true",       type: string }
-      hide_stuff:           { required: false, default: "config",     type: string }
-      kpm:                  { required: false, default: "config",     type: string }
-      lxc:                  { required: false, default: "config",     type: string }
-      docker:               { required: false, default: "config",     type: string }
-      bbg:                  { required: false, default: "config",     type: string }
-      lto_mode:             { required: false, default: "config",     type: string }
-      extra_defconfig:      { required: false, default: "",           type: string }
-      custom_patch_dir:     { required: false, default: "",           type: string }
-      dry_run:              { required: false, default: "config",     type: string }
-      enable_notifications: { required: false, default: "config",     type: string }
-      publish_release:      { required: false, default: false,        type: boolean }
-    secrets:
-      TG_BOT_TOKEN:        { required: false }
-      TG_CHAT_ID:          { required: false }
-      TG_THREAD_ID:        { required: false }
-      DISCORD_WEBHOOK_URL: { required: false }
-
-concurrency:
-  group: build-kernel-${{ github.ref }}-${{ inputs.config }}
-  cancel-in-progress: true
-
-permissions:
-  contents: read
 
 jobs:
   build:
-    name: Build Redmi A1 Ubuntu 20.04 (${{ inputs.config }})
-    runs-on: ubuntu-latest
-    container:
-      image: ubuntu:20.04
-    timeout-minutes: 120
-    outputs:
-      device: ${{ steps.meta.outputs.device }}
-      build_time: ${{ steps.meta.outputs.build_time }}
-      release_tag: ${{ steps.meta.outputs.release_tag }}
-      ksu_name: ${{ steps.meta.outputs.ksu_name }}
-      ksu_version: ${{ steps.meta.outputs.ksu_version }}
-      ksu_manager_url: ${{ steps.meta.outputs.ksu_manager_url }}
-      kernel_release: ${{ steps.meta.outputs.kernel_release }}
-      susfs_version: ${{ steps.meta.outputs.susfs_version }}
-      bbg_enabled: ${{ steps.meta.outputs.bbg_enabled }}
-      lxc_enabled: ${{ steps.meta.outputs.lxc_enabled }}
-      docker_enabled: ${{ steps.meta.outputs.docker_enabled }}
-      kpm_enabled: ${{ steps.meta.outputs.kpm_enabled }}
-      dry_run: ${{ steps.meta.outputs.dry_run }}
-    env:
-      WORKSPACE: ${{ github.workspace }}/kernel_workspace
-      CONFIG_ENV: ${{ inputs.config }}
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
-      CCACHE_NOHASHDIR: "true"
-      CCACHE_HARDLINK: "true"
-      CCACHE_SLOPPINESS: "time_macros"
-
-      # workflow inputs -> IN_* overrides consumed by scripts/config.sh
-      IN_KSU_VARIANT: ${{ inputs.ksu_variant }}
-      IN_KSU_REF: ${{ inputs.ksu_ref }}
-      IN_KSU_HOOK_MODE: ${{ inputs.hook_mode }}
-      IN_ENABLE_SUSFS: ${{ inputs.susfs }}
-      IN_ENABLE_PATH_UMOUNT: ${{ inputs.path_umount || 'true' }}
-      IN_ENABLE_HIDE_STUFF: ${{ inputs.hide_stuff }}
-      IN_ENABLE_KPM: ${{ inputs.kpm }}
-      IN_ENABLE_LXC: ${{ inputs.lxc }}
-      IN_ENABLE_DOCKER: ${{ inputs.docker }}
-      IN_ENABLE_BBG: ${{ inputs.bbg }}
-      IN_LTO_MODE: ${{ inputs.lto_mode }}
-      IN_EXTRA_DEFCONFIG: ${{ inputs.extra_defconfig }}
-      IN_CUSTOM_PATCH_DIR: ${{ inputs.custom_patch_dir }}
-      IN_DRY_RUN: ${{ inputs.dry_run }}
-      IN_ENABLE_NOTIFICATIONS: ${{ inputs.enable_notifications }}
-
+    runs-on: ubuntu-22.04
     steps:
-      - name: Install container prerequisites
+      - name: Install Build Dependencies
         run: |
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update -qq
-          apt-get install -y --no-install-recommends \
-            bc bison build-essential ca-certificates ccache cpio curl \
-            device-tree-compiler file flex gawk gcc-arm-linux-gnueabi git \
-            libelf-dev libncurses-dev libssl-dev libxml2 libxml2-utils lz4 \
-            make patch perl python3 python-is-python3 rsync tar unzip wget \
-            xz-utils zip zstd
-          update-ca-certificates
-          mkdir -p "$WORKSPACE"
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git \
+            libncurses5-dev libssl-dev libxml2-utils python3 unzip wget xz-utils zip
 
-      - uses: actions/checkout@v4
-
-      - name: Resolve configuration
-        run: bash scripts/config.sh
-
-      - name: Cache toolchains
-        if: env.ENABLE_TOOLCHAIN_CACHE == 'true' && env.DRY_RUN != 'true'
-        uses: actions/cache@v4
-        with:
-          path: |
-            kernel_workspace/clang
-            kernel_workspace/gcc-64
-            kernel_workspace/gcc-32
-          key: toolchain-u2004-${{ env.USE_GCC_COMPILER }}-${{ env.USE_CUSTOM_CLANG }}-${{ env.CLANG_BRANCH }}-${{ env.CLANG_VERSION }}-${{ env.CUSTOM_CLANG_SOURCE }}-${{ env.ENABLE_GCC_ARM64 }}-${{ env.ENABLE_GCC_ARM32 }}-${{ env.USE_CUSTOM_GCC_64 }}-${{ env.USE_CUSTOM_GCC_32 }}
-
-      - name: Set up toolchain
-        run: bash scripts/toolchain.sh
-
-      - name: Link Ubuntu 20.04 32-bit ARM GCC 9.4 compiler
+      - name: Clone Kernel Source
         run: |
-          mkdir -p kernel_workspace/gcc-64/bin kernel_workspace/gcc-32/bin
-          for tool in gcc ld as ar nm objcopy objdump strip readelf size strings addr2line; do
-            if [ -x "/usr/bin/arm-linux-gnueabi-$tool" ]; then
-              ln -sf "/usr/bin/arm-linux-gnueabi-$tool" "kernel_workspace/gcc-64/bin/aarch64-linux-android-$tool"
-              ln -sf "/usr/bin/arm-linux-gnueabi-$tool" "kernel_workspace/gcc-32/bin/arm-linux-androideabi-$tool"
-            fi
-          done
+          git clone --depth=1 -b main https://github.com/malnarchy/android_kernel_-xiaomi-ice.git kernel
 
-      - name: Fetch kernel source
-        run: bash scripts/source.sh
-
-      - name: Install KernelSU
-        if: env.KSU_VARIANT != 'none'
-        run: bash scripts/kernelsu.sh
-
-      - name: Apply kernel patches
-        run: bash scripts/patches.sh all
-
-      - name: Fix Redmi A1 4.19 namespace, cpio & MTK Werror
+      - name: Setup ReSukiSU
+        working-directory: kernel
         run: |
-          sed -i 's/mntput_noexpire(/mntput_no_expire(/g' kernel_workspace/android-kernel/fs/namespace.c
-          sed -i 's/inline void uclamp_se_set(/void uclamp_se_set(/g' kernel_workspace/android-kernel/kernel/sched/sched.h
-          sed -i 's/inline void ksm_flock(/void ksm_flock(/g' kernel_workspace/android-kernel/include/linux/keyslot-manager.h
-          printf '\n%s\n' 'KBUILD_CFLAGS += -Wno-error' >> kernel_workspace/android-kernel/Makefile
-          mkdir -p kernel_workspace/android-kernel/tools/build
-          ln -sf "$(command -v cpio)" kernel_workspace/android-kernel/tools/build/cpio
-          find kernel_workspace/android-kernel/drivers kernel_workspace/android-kernel/sound -type f \( -name "Makefile" -o -name "Kbuild" -o -name "*.mk" \) -exec sed -i 's/-Werror[=a-zA-Z0-9_-]*//g' {} +
-          printf '\n%s\n' \
-            'int fts_set_proximity_switch(int enable);' \
-            'void nvt_ts_esd_resume(void);' \
-            'unsigned int get_boot_mode(void);' \
-            'int __attribute__((weak)) fts_set_proximity_switch(int enable) { return 0; }' \
-            'void __attribute__((weak)) nvt_ts_esd_resume(void) {}' \
-            'unsigned int __attribute__((weak)) get_boot_mode(void) { return 0; }' \
-            >> kernel_workspace/android-kernel/init/main.c
-            
+          curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash -s main
 
-      - name: Cache ccache
-        if: env.ENABLE_CCACHE == 'true' && env.DRY_RUN != 'true'
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ccache-u2004-${{ env.DEVICE }}-${{ env.ARCH }}-${{ env.KSU_VARIANT }}-${{ env.KERNEL_VERSION }}-${{ github.run_id }}
-          restore-keys: |
-            ccache-u2004-${{ env.DEVICE }}-${{ env.ARCH }}-${{ env.KSU_VARIANT }}-${{ env.KERNEL_VERSION }}-
-            ccache-u2004-${{ env.DEVICE }}-${{ env.ARCH }}-${{ env.KSU_VARIANT }}-
-
-      - name: Build kernel
-        run: bash scripts/build.sh all
-
-      - name: Package artifacts
-        if: env.DRY_RUN != 'true'
-        run: bash scripts/package.sh all
-
-      - name: Export build metadata
-        id: meta
+      - name: Clone GCC 4.9 32-bit Toolchain
         run: |
-          ksu_slug=$(printf '%s' "${KSU_NAME:-none}" | tr '[:upper:] ' '[:lower:]-' | tr -cd 'a-z0-9._-')
-          {
-            echo "device=${DEVICE}"
-            echo "build_time=${BUILD_TIME}"
-            echo "release_tag=${DEVICE}-${ksu_slug}-${BUILD_TIME}"
-            echo "ksu_name=${KSU_NAME:-none}"
-            echo "ksu_version=${KSU_VERSION_LABEL:-}"
-            echo "ksu_manager_url=${KSU_MANAGER_URL:-}"
-            echo "kernel_release=${KERNEL_RELEASE:-}"
-            echo "susfs_version=${SUSFS_VERSION:-}"
-            echo "bbg_enabled=${ENABLE_BBG:-false}"
-            echo "lxc_enabled=${ENABLE_LXC:-false}"
-            echo "docker_enabled=${ENABLE_DOCKER:-false}"
-            echo "kpm_enabled=${ENABLE_KPM:-false}"
-            echo "dry_run=${DRY_RUN:-false}"
-          } >> "$GITHUB_OUTPUT"
+          git clone --depth=1 -b lineage-19.1 \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git gcc32
 
-      - name: Upload kernel image
-        if: env.DRY_RUN != 'true'
+      - name: Build Kernel (zImage-dtb)
+        working-directory: kernel
+        run: |
+          export ARCH=arm
+          export SUBARCH=arm
+          export CROSS_COMPILE="$GITHUB_WORKSPACE/gcc32/bin/arm-linux-androideabi-"
+          export KBUILD_BUILD_USER="malnarchy"
+          export KBUILD_BUILD_HOST="github-actions"
+
+          make O=out ARCH=arm ice_defconfig
+          ./scripts/config --file out/.config \
+            -e KSU \
+            -e KSU_MANUAL_HOOK \
+            -e OVERLAY_FS \
+            -d CC_WERROR
+          make O=out ARCH=arm olddefconfig
+          make -j$(nproc --all) O=out ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" zImage-dtb
+
+      - name: Package with AnyKernel3
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
+          cp kernel/out/arch/arm/boot/zImage-dtb AnyKernel3/
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
+          sed -i 's|block=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|block=auto;|g' AnyKernel3/anykernel.sh
+          sed -i 's/is_slot_device=0;/is_slot_device=auto;/g' AnyKernel3/anykernel.sh
+          cd AnyKernel3
+          zip -r9 "../RedmiA1-ice-ReSukiSU-$(date +%Y%m%d-%H%M).zip" .
+
+      - name: Upload Flashable Zip
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.KERNEL_IMAGE_NAME }}${{ env.LOCALVERSION }}${{ env.UPLOADNAME }}-${{ env.DEVICE }}-${{ env.BUILD_TIME }}
-          path: kernel_workspace/android-kernel/out/arch/${{ env.ARCH }}/boot/${{ env.KERNEL_IMAGE_NAME }}
+          name: RedmiA1-ice-ReSukiSU-AnyKernel3
+          path: RedmiA1-ice-ReSukiSU-*.zip
           if-no-files-found: error
-
-      - name: Upload AnyKernel3
-        if: env.DRY_RUN != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: AnyKernel3${{ env.LOCALVERSION }}${{ env.UPLOADNAME }}-${{ env.DEVICE }}-${{ env.BUILD_TIME }}
-          path: kernel_workspace/AnyKernel3/*
-          if-no-files-found: error
-
-      - name: Upload DTBO image
-        if: env.DRY_RUN != 'true' && env.CHECK_DTBO_IS_OK == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: dtbo-${{ env.DEVICE }}-${{ env.BUILD_TIME }}
-          path: kernel_workspace/android-kernel/out/arch/${{ env.ARCH }}/boot/dtbo.img
-
-      - name: Upload boot image
-        if: env.DRY_RUN != 'true' && env.MAKE_BOOT_IMAGE_IS_OK == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: boot${{ env.LOCALVERSION }}${{ env.UPLOADNAME }}-${{ env.DEVICE }}-${{ env.BUILD_TIME }}
-          path: kernel_workspace/boot.img
-
-      - name: Upload build metadata
-        if: env.DRY_RUN != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: meta-${{ env.DEVICE }}-${{ env.BUILD_TIME }}
-          path: kernel_workspace/meta/*
-          if-no-files-found: warn
-
-      - name: Upload failure diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: diagnostics-${{ env.DEVICE || 'unknown' }}-${{ github.run_id }}
-          path: |
-            kernel_workspace/diagnostics/**
-            kernel_workspace/android-kernel/**/*.rej
-          if-no-files-found: ignore
-
-      - name: Send notifications
-        if: success() && env.DRY_RUN != 'true'
-        env:
-          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
-          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-          TG_THREAD_ID: ${{ secrets.TG_THREAD_ID }}
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: bash scripts/notify.sh
-
-  release:
-    name: Publish release
-    needs: build
-    if: inputs.publish_release && needs.build.outputs.dry_run != 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: false
-
-      - name: Package release assets
-        run: |
-          mkdir -p release
-          shopt -s nullglob
-          for dir in artifacts/AnyKernel3*/; do
-            name=$(basename "${dir%/}")
-            (cd "$dir" && zip -qr9 "${GITHUB_WORKSPACE}/release/${name}.zip" .)
-            echo "packed ${name}.zip"
-          done
-          for f in artifacts/*/Image* artifacts/*/zImage* artifacts/*/bzImage artifacts/*/vmlinux artifacts/*/boot.img artifacts/*/dtbo.img artifacts/meta-*/SHA256SUMS artifacts/meta-*/build-manifest.json artifacts/meta-*/defconfig.diff; do
-            [ -f "$f" ] && cp "$f" release/
-          done
-          ls -la release/
-
-      - name: Create release
-        uses: softprops/action-gh-release@72f2c25fcb47643c292f7107632f7a47c1df5cd8 # v2.3.2
-        with:
-          tag_name: ${{ needs.build.outputs.release_tag }}
-          name: ${{ needs.build.outputs.device }} · ${{ needs.build.outputs.ksu_name }} · ${{ needs.build.outputs.build_time }}
-          body: |
-            | | |
-            | --- | --- |
-            | Device | `${{ needs.build.outputs.device }}` |
-            | Kernel | `${{ needs.build.outputs.kernel_release }}` |
-            | KernelSU | `${{ needs.build.outputs.ksu_name }}` @ `${{ needs.build.outputs.ksu_version }}` |
-            | Manager APK | ${{ needs.build.outputs.ksu_manager_url || 'N/A' }} |
-            | SUSFS | `${{ needs.build.outputs.susfs_version || 'not applied' }}` |
-            | Baseband-guard | `${{ needs.build.outputs.bbg_enabled }}` |
-            | LXC | `${{ needs.build.outputs.lxc_enabled }}` |
-            | Docker | `${{ needs.build.outputs.docker_enabled }}` |
-            | KPM | `${{ needs.build.outputs.kpm_enabled }}` |
-
-            Flash the AnyKernel3 zip from a custom recovery. Verify artifacts against `SHA256SUMS`.
-          files: release/*
           
