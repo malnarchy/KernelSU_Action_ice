@@ -1,5 +1,5 @@
 
-name: Build Xiaomi Ice RSU Kernelq
+name: Build Xiaomi Ice BakaSU
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   build:
-    name: Build ARM64 RSU Kernel
+    name: Build ARM64 BakaSU Kernel
     runs-on: ubuntu-22.04
     timeout-minutes: 360
 
@@ -73,20 +73,29 @@ jobs:
 
           clang --version
 
-      - name: Install RSU-KernelSU
+      - name: Integrate official BakaSU
         working-directory: kernel
         run: |
           set -euo pipefail
 
           curl -fLSs --retry 5 --retry-all-errors \
-            https://raw.githubusercontent.com/rsuntk/KernelSU/main/kernel/setup.sh \
-            -o "$RUNNER_TEMP/rsu-setup.sh"
+            https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh \
+            -o "$RUNNER_TEMP/bakasu-setup.sh"
 
-          bash "$RUNNER_TEMP/rsu-setup.sh" main
+          bash "$RUNNER_TEMP/bakasu-setup.sh"
 
-          test -d drivers/kernelsu
+          echo "Checking BakaSU integration..."
 
-          echo "RSU-KernelSU integration completed"
+          test -d KernelSU
+          test -d KernelSU/kernel
+          test -L drivers/kernelsu
+          test -f drivers/kernelsu/Makefile
+          test -f drivers/kernelsu/Kconfig
+
+          echo "BakaSU integration successful"
+
+          cd KernelSU
+          git log -1 --oneline
 
       - name: Configure kernel
         working-directory: kernel
@@ -101,12 +110,20 @@ jobs:
           scripts/config --file out/.config \
             --enable CONFIG_COMPAT \
             --enable CONFIG_KSU \
-            --enable CONFIG_KSU_MANUAL_HOOK
+            --enable CONFIG_KSU_MANUAL_HOOK \
+            --disable CONFIG_KSU_TRACEPOINT_HOOK
 
           make O=out olddefconfig
 
+          echo "Checking kernel configuration..."
+
+          grep '^CONFIG_COMPAT=' out/.config
+          grep '^CONFIG_KSU=' out/.config
+          grep '^CONFIG_KSU_MANUAL_HOOK=' out/.config
+
           grep -q '^CONFIG_COMPAT=y' out/.config
           grep -q '^CONFIG_KSU=y' out/.config
+          grep -q '^CONFIG_KSU_MANUAL_HOOK=y' out/.config
 
           cp out/.config "$GITHUB_WORKSPACE/kernel-config.txt"
 
@@ -115,21 +132,21 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "Checking touchscreen symbols..."
+          echo "Checking previously missing symbols..."
 
-          grep -R -n \
-            -E 'tp_proximity|nvt_set_proximity_switch|cts_set_proximity_switch|fts_set_proximity_switch' \
-            drivers/misc/mediatek/sensors-1.0 || true
+          for symbol in \
+            tp_proximity \
+            nvt_set_proximity_switch \
+            cts_set_proximity_switch \
+            fts_set_proximity_switch \
+            nvt_ts_esd_resume \
+            get_boot_mode
+          do
+            echo "=================================="
+            echo "Symbol: $symbol"
 
-          echo "Checking display recovery symbol..."
-
-          grep -R -n 'nvt_ts_esd_resume' \
-            drivers/misc/mediatek/video || true
-
-          echo "Checking boot mode symbol..."
-
-          grep -R -n 'get_boot_mode' \
-            drivers/power drivers/misc || true
+            git grep -n "$symbol" -- '*.c' '*.h' || true
+          done
 
       - name: Build kernel
         working-directory: kernel
@@ -171,11 +188,15 @@ jobs:
           cp kernel-config.txt artifacts/kernel-config.txt
           cp build.log artifacts/build.log
 
+          cd kernel
+          git -C KernelSU rev-parse HEAD \
+            > "$GITHUB_WORKSPACE/artifacts/bakasu-commit.txt"
+
       - name: Upload build results and logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Xiaomi-Ice-RSU-Kernel
+          name: Xiaomi-Ice-BakaSU
           path: |
             artifacts/
             build.log
@@ -183,3 +204,4 @@ jobs:
             kernel/out/.config
           if-no-files-found: warn
           retention-days: 7
+          
