@@ -1,65 +1,274 @@
-name: Build Redmi A1 (ice) ReSukiSU GCC 4.9
+
+name: Build Xiaomi Ice KernelSU Next
 
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    name: Build ARM64 Kernel
     runs-on: ubuntu-22.04
+    timeout-minutes: 360
+
+    env:
+      KERNEL_REPO: https://github.com/malnarchy/android_kernel_-xiaomi-ice.git
+      KERNEL_BRANCH: main
+      DEFCONFIG: k61v1_64_bsp_defconfig
+      CLANG_BRANCH: master-kernel-build-2022
+      CLANG_VERSION: r450784e
+
     steps:
-      - name: Install Build Dependencies
+      - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git \
-            libncurses5-dev libssl-dev libxml2-utils python3 unzip wget xz-utils zip
+          sudo apt-get install -y \
+            git curl wget python3 \
+            build-essential bc bison flex \
+            libssl-dev libelf-dev libncurses-dev \
+            cpio zip unzip rsync lz4 \
+            device-tree-compiler
 
-      - name: Clone Kernel Source
+      - name: Clone kernel source
         run: |
-          git clone --depth=1 -b main https://github.com/malnarchy/android_kernel_-xiaomi-ice.git kernel
+          set -euo pipefail
 
-      - name: Setup ReSukiSU
+          git clone --depth=1 \
+            --branch "$KERNEL_BRANCH" \
+            "$KERNEL_REPO" kernel
+
+          cd kernel
+          echo "Kernel commit:"
+          git rev-parse HEAD
+
+      - name: Download AOSP Clang
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$GITHUB_WORKSPACE/toolchain/clang"
+
+          URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/${CLANG_BRANCH}/clang-${CLANG_VERSION}.tar.gz"
+
+          curl -fL --retry 5 --retry-all-errors \
+            --connect-timeout 30 \
+            "$URL" -o "$RUNNER_TEMP/clang.tar.gz"
+
+          tar -xzf "$RUNNER_TEMP/clang.tar.gz" \
+            -C "$GITHUB_WORKSPACE/toolchain/clang"
+
+          test -x "$GITHUB_WORKSPACE/toolchain/clang/bin/clang"
+
+          echo "$GITHUB_WORKSPACE/toolchain/clang/bin" >> "$GITHUB_PATH"
+
+          clang --version
+
+      - name: Download Android GCC 64-bit
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$GITHUB_WORKSPACE/toolchain"
+
+          git clone --depth=1 \
+            https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9 \
+            "$GITHUB_WORKSPACE/toolchain/gcc64"
+
+          test -x "$GITHUB_WORKSPACE/toolchain/gcc64/bin/aarch64-linux-android-gcc"
+
+          echo "$GITHUB_WORKSPACE/toolchain/gcc64/bin" >> "$GITHUB_PATH"
+
+      - name: Download Android GCC 32-bit
+        run: |
+          set -euo pipefail
+
+          git clone --depth=1 \
+            https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9 \
+            "$GITHUB_WORKSPACE/toolchain/gcc32"
+
+          test -x "$GITHUB_WORKSPACE/toolchain/gcc32/bin/arm-linux-androideabi-gcc"
+
+          echo "$GITHUB_WORKSPACE/toolchain/gcc32/bin" >> "$GITHUB_PATH"
+
+      - name: Install KernelSU Next
         working-directory: kernel
         run: |
-          curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash -s main
+          set -euo pipefail
 
-      - name: Clone GCC 4.9 32-bit Toolchain
-        run: |
-          git clone --depth=1 -b lineage-19.1 \
-            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git gcc32
+          curl -fLSs --retry 5 --retry-all-errors \
+            https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh \
+            | bash -s stable
 
-      - name: Build Kernel (zImage-dtb)
+          test -d drivers/kernelsu
+
+      - name: Fix missing linker symbols
         working-directory: kernel
         run: |
-          export ARCH=arm
-          export SUBARCH=arm
-          export CROSS_COMPILE="$GITHUB_WORKSPACE/gcc32/bin/arm-linux-androideabi-"
-          export KBUILD_BUILD_USER="malnarchy"
-          export KBUILD_BUILD_HOST="github-actions"
+          set -euo pipefail
 
-          make O=out ARCH=arm ice_defconfig
-          ./scripts/config --file out/.config \
-            -e KSU \
-            -e KSU_MANUAL_HOOK \
-            -e OVERLAY_FS \
-            -d CC_WERROR
-          make O=out ARCH=arm olddefconfig
-          make -j$(nproc --all) O=out ARCH=arm CROSS_COMPILE="$CROSS_COMPILE" zImage-dtb
+          python3 - <<'PY'
+          from pathlib import Path
 
-      - name: Package with AnyKernel3
+          def replace_once(path, old, new):
+              p = Path(path)
+              data = p.read_text()
+
+              count = data.count(old)
+              if count != 1:
+                  raise SystemExit(
+                      f"Expected exactly one match in {path}, found {count}"
+                  )
+
+              p.write_text(data.replace(old, new, 1))
+              print("Patched:", path)
+
+          # Optional touchscreen proximity functions.
+          # Strong driver implementations override these weak fallbacks.
+          p = Path(
+              "drivers/misc/mediatek/sensors-1.0/alsps/alspshub/alspshub.c"
+          )
+
+          data = p.read_text()
+
+          include = "#include <linux/pm_wakeup.h>"
+          if include not in data:
+              raise SystemExit("alspshub include anchor not found")
+
+          if "#include <linux/errno.h>" not in data:
+              data = data.replace(
+                  include,
+                  include + "\n#include <linux/errno.h>\n#include <linux/compiler.h>",
+                  1
+              )
+
+          old = """extern int tp_proximity(void);
+          extern int32_t nvt_set_proximity_switch(uint8_t proximity_switch);
+          extern int fts_set_proximity_switch(int proximity_switch);
+          extern int cts_set_proximity_switch(int proximity_switch);"""
+
+          new = """/*
+           * Optional touchscreen proximity hooks.
+           * Real strong driver symbols override these weak fallbacks.
+           */
+          int __weak tp_proximity(void)
+          {
+              return 0;
+          }
+
+          int32_t __weak nvt_set_proximity_switch(uint8_t proximity_switch)
+          {
+              return -ENODEV;
+          }
+
+          int __weak fts_set_proximity_switch(int proximity_switch)
+          {
+              return -ENODEV;
+          }
+
+          int __weak cts_set_proximity_switch(int proximity_switch)
+          {
+              return -ENODEV;
+          }"""
+
+          count = data.count(old)
+          if count != 1:
+              raise SystemExit(
+                  f"Touchscreen declarations expected once, found {count}"
+              )
+
+          p.write_text(data.replace(old, new, 1))
+          print("Patched:", p)
+
+          # Optional NVT ESD resume hook.
+          replace_once(
+              "drivers/misc/mediatek/video/mt6765/videox/disp_recovery.c",
+              "extern void nvt_ts_esd_resume(int flag);",
+              """void __weak nvt_ts_esd_resume(int flag)
+          {
+              /* No NVT touchscreen ESD hook linked. */
+          }"""
+          )
+
+          # Reuse the boot mode already read from the device tree.
+          replace_once(
+              "drivers/power/supply/mt6357-charger-type.c",
+              "boot_mode = get_boot_mode();",
+              "boot_mode = info->bootmode;"
+          )
+          PY
+
+      - name: Configure kernel
+        working-directory: kernel
         run: |
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
-          rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
-          cp kernel/out/arch/arm/boot/zImage-dtb AnyKernel3/
-          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
-          sed -i 's|block=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|block=auto;|g' AnyKernel3/anykernel.sh
-          sed -i 's/is_slot_device=0;/is_slot_device=auto;/g' AnyKernel3/anykernel.sh
-          cd AnyKernel3
-          zip -r9 "../RedmiA1-ice-ReSukiSU-$(date +%Y%m%d-%H%M).zip" .
+          set -euo pipefail
 
-      - name: Upload Flashable Zip
+          export ARCH=arm64
+          export SUBARCH=arm64
+
+          make O=out "$DEFCONFIG"
+
+          scripts/config --file out/.config \
+            --enable CONFIG_COMPAT \
+            --enable CONFIG_KSU
+
+          make O=out olddefconfig
+
+          grep -q '^CONFIG_COMPAT=y' out/.config
+          grep -q '^CONFIG_KSU=y' out/.config
+
+          cp out/.config "$GITHUB_WORKSPACE/kernel-config.txt"
+
+      - name: Build kernel
+        working-directory: kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          export ARCH=arm64
+          export SUBARCH=arm64
+
+          export PATH="$GITHUB_WORKSPACE/toolchain/clang/bin:$GITHUB_WORKSPACE/toolchain/gcc64/bin:$GITHUB_WORKSPACE/toolchain/gcc32/bin:$PATH"
+
+          make -j"$(nproc)" O=out \
+            ARCH=arm64 \
+            CC=clang \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            Image.gz-dtb 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Collect kernel
+        if: success()
+        run: |
+          set -euo pipefail
+
+          mkdir -p artifacts
+
+          test -f kernel/out/arch/arm64/boot/Image.gz-dtb
+
+          cp kernel/out/arch/arm64/boot/Image.gz-dtb \
+            artifacts/Image.gz-dtb
+
+          cp kernel-config.txt artifacts/
+
+          cp build.log artifacts/
+
+      - name: Upload build results and logs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: RedmiA1-ice-ReSukiSU-AnyKernel3
-          path: RedmiA1-ice-ReSukiSU-*.zip
-          if-no-files-found: error
+          name: Xiaomi-Ice-KernelSU-Next
+          path: |
+            artifacts/
+            build.log
+            kernel-config.txt
+            kernel/out/.config
+          if-no-files-found: warn
+          retention-days: 7
           
