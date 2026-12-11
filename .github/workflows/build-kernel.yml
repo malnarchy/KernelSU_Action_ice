@@ -1,5 +1,5 @@
 
-name: Build Xiaomi Ice KernelSU Next
+name: Build Xiaomi Ice RSU Kernelq
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   build:
-    name: Build ARM64 Kernel
+    name: Build ARM64 RSU Kernel
     runs-on: ubuntu-22.04
     timeout-minutes: 360
 
@@ -19,7 +19,7 @@ jobs:
       DEFCONFIG: k61v1_64_bsp_defconfig
 
     steps:
-      - name: Install dependencies and cross compilers
+      - name: Install dependencies
         run: |
           set -euo pipefail
 
@@ -73,117 +73,20 @@ jobs:
 
           clang --version
 
-      - name: Install KernelSU Next
+      - name: Install RSU-KernelSU
         working-directory: kernel
         run: |
           set -euo pipefail
 
-          git clone --depth=1 \
-            --branch next \
-            https://github.com/KernelSU-Next/KernelSU-Next.git \
-            "$RUNNER_TEMP/KernelSU-Next"
+          curl -fLSs --retry 5 --retry-all-errors \
+            https://raw.githubusercontent.com/rsuntk/KernelSU/main/kernel/setup.sh \
+            -o "$RUNNER_TEMP/rsu-setup.sh"
 
-          test -f "$RUNNER_TEMP/KernelSU-Next/kernel/setup.sh"
-
-          bash "$RUNNER_TEMP/KernelSU-Next/kernel/setup.sh" stable
+          bash "$RUNNER_TEMP/rsu-setup.sh" main
 
           test -d drivers/kernelsu
 
-      - name: Fix missing linker symbols
-        working-directory: kernel
-        run: |
-          set -euo pipefail
-
-          python3 - <<'PY'
-          from pathlib import Path
-
-          def patch_once(path, old, new):
-              p = Path(path)
-
-              if not p.exists():
-                  raise SystemExit(f"File not found: {path}")
-
-              data = p.read_text()
-              count = data.count(old)
-
-              if count != 1:
-                  raise SystemExit(
-                      f"Expected one match in {path}, found {count}"
-                  )
-
-              p.write_text(data.replace(old, new, 1))
-              print("Patched:", path)
-
-          # Touchscreen proximity fallback functions.
-          path = (
-              "drivers/misc/mediatek/sensors-1.0/alsps/"
-              "alspshub/alspshub.c"
-          )
-
-          p = Path(path)
-          if not p.exists():
-              raise SystemExit(f"Missing file: {path}")
-
-          data = p.read_text()
-
-          old = """extern int tp_proximity(void);
-          extern int32_t nvt_set_proximity_switch(uint8_t proximity_switch);
-          extern int fts_set_proximity_switch(int proximity_switch);
-          extern int cts_set_proximity_switch(int proximity_switch);"""
-
-          new = """/*
-           * Optional touchscreen proximity hooks.
-           * Real driver implementations override weak fallbacks.
-           */
-          #include <linux/errno.h>
-          #include <linux/compiler.h>
-
-          int __weak tp_proximity(void)
-          {
-              return 0;
-          }
-
-          int32_t __weak nvt_set_proximity_switch(uint8_t proximity_switch)
-          {
-              return -ENODEV;
-          }
-
-          int __weak fts_set_proximity_switch(int proximity_switch)
-          {
-              return -ENODEV;
-          }
-
-          int __weak cts_set_proximity_switch(int proximity_switch)
-          {
-              return -ENODEV;
-          }"""
-
-          if data.count(old) != 1:
-              raise SystemExit(
-                  "Touchscreen extern declarations do not match source"
-              )
-
-          p.write_text(data.replace(old, new, 1))
-          print("Patched:", path)
-
-          # NVT ESD fallback.
-          patch_once(
-              "drivers/misc/mediatek/video/mt6765/videox/"
-              "disp_recovery.c",
-              "extern void nvt_ts_esd_resume(int flag);",
-              """void __weak nvt_ts_esd_resume(int flag)
-          {
-              /* Optional NVT ESD resume hook. */
-          }"""
-          )
-
-          # Use boot mode already stored in charger driver info.
-          patch_once(
-              "drivers/power/supply/mt6357-charger-type.c",
-              "boot_mode = get_boot_mode();",
-              "boot_mode = info->bootmode;"
-          )
-          PY
+          echo "RSU-KernelSU integration completed"
 
       - name: Configure kernel
         working-directory: kernel
@@ -192,13 +95,13 @@ jobs:
 
           export ARCH=arm64
           export SUBARCH=arm64
-          export PATH="$GITHUB_WORKSPACE/toolchain/clang/bin:$PATH"
 
           make O=out "$DEFCONFIG"
 
           scripts/config --file out/.config \
             --enable CONFIG_COMPAT \
-            --enable CONFIG_KSU
+            --enable CONFIG_KSU \
+            --enable CONFIG_KSU_MANUAL_HOOK
 
           make O=out olddefconfig
 
@@ -206,6 +109,27 @@ jobs:
           grep -q '^CONFIG_KSU=y' out/.config
 
           cp out/.config "$GITHUB_WORKSPACE/kernel-config.txt"
+
+      - name: Check previous linker symbols
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+
+          echo "Checking touchscreen symbols..."
+
+          grep -R -n \
+            -E 'tp_proximity|nvt_set_proximity_switch|cts_set_proximity_switch|fts_set_proximity_switch' \
+            drivers/misc/mediatek/sensors-1.0 || true
+
+          echo "Checking display recovery symbol..."
+
+          grep -R -n 'nvt_ts_esd_resume' \
+            drivers/misc/mediatek/video || true
+
+          echo "Checking boot mode symbol..."
+
+          grep -R -n 'get_boot_mode' \
+            drivers/power drivers/misc || true
 
       - name: Build kernel
         working-directory: kernel
@@ -251,7 +175,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Xiaomi-Ice-KernelSU-Next
+          name: Xiaomi-Ice-RSU-Kernel
           path: |
             artifacts/
             build.log
