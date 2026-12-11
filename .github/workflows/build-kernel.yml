@@ -17,19 +17,24 @@ jobs:
       KERNEL_REPO: https://github.com/malnarchy/android_kernel_-xiaomi-ice.git
       KERNEL_BRANCH: main
       DEFCONFIG: k61v1_64_bsp_defconfig
-      CLANG_BRANCH: master-kernel-build-2022
-      CLANG_VERSION: r450784e
 
     steps:
-      - name: Install dependencies
+      - name: Install dependencies and cross compilers
         run: |
+          set -euo pipefail
+
           sudo apt-get update
+
           sudo apt-get install -y \
             git curl wget python3 \
             build-essential bc bison flex \
             libssl-dev libelf-dev libncurses-dev \
             cpio zip unzip rsync lz4 \
-            device-tree-compiler
+            device-tree-compiler \
+            gcc-aarch64-linux-gnu \
+            gcc-arm-linux-gnueabi \
+            binutils-aarch64-linux-gnu \
+            binutils-arm-linux-gnueabi
 
       - name: Clone kernel source
         run: |
@@ -40,6 +45,7 @@ jobs:
             "$KERNEL_REPO" kernel
 
           cd kernel
+
           echo "Kernel commit:"
           git rev-parse HEAD
 
@@ -49,11 +55,14 @@ jobs:
 
           mkdir -p "$GITHUB_WORKSPACE/toolchain/clang"
 
-          URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/${CLANG_BRANCH}/clang-${CLANG_VERSION}.tar.gz"
+          URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master-kernel-build-2022/clang-r450784e.tar.gz"
 
-          curl -fL --retry 5 --retry-all-errors \
+          curl -fL \
+            --retry 5 \
+            --retry-all-errors \
             --connect-timeout 30 \
-            "$URL" -o "$RUNNER_TEMP/clang.tar.gz"
+            "$URL" \
+            -o "$RUNNER_TEMP/clang.tar.gz"
 
           tar -xzf "$RUNNER_TEMP/clang.tar.gz" \
             -C "$GITHUB_WORKSPACE/toolchain/clang"
@@ -64,40 +73,19 @@ jobs:
 
           clang --version
 
-      - name: Download Android GCC 64-bit
-        run: |
-          set -euo pipefail
-
-          mkdir -p "$GITHUB_WORKSPACE/toolchain"
-
-          git clone --depth=1 \
-            https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9 \
-            "$GITHUB_WORKSPACE/toolchain/gcc64"
-
-          test -x "$GITHUB_WORKSPACE/toolchain/gcc64/bin/aarch64-linux-android-gcc"
-
-          echo "$GITHUB_WORKSPACE/toolchain/gcc64/bin" >> "$GITHUB_PATH"
-
-      - name: Download Android GCC 32-bit
-        run: |
-          set -euo pipefail
-
-          git clone --depth=1 \
-            https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9 \
-            "$GITHUB_WORKSPACE/toolchain/gcc32"
-
-          test -x "$GITHUB_WORKSPACE/toolchain/gcc32/bin/arm-linux-androideabi-gcc"
-
-          echo "$GITHUB_WORKSPACE/toolchain/gcc32/bin" >> "$GITHUB_PATH"
-
       - name: Install KernelSU Next
         working-directory: kernel
         run: |
           set -euo pipefail
 
-          curl -fLSs --retry 5 --retry-all-errors \
-            https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh \
-            | bash -s stable
+          git clone --depth=1 \
+            --branch next \
+            https://github.com/KernelSU-Next/KernelSU-Next.git \
+            "$RUNNER_TEMP/KernelSU-Next"
+
+          test -f "$RUNNER_TEMP/KernelSU-Next/kernel/setup.sh"
+
+          bash "$RUNNER_TEMP/KernelSU-Next/kernel/setup.sh" stable
 
           test -d drivers/kernelsu
 
@@ -109,37 +97,34 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
 
-          def replace_once(path, old, new):
+          def patch_once(path, old, new):
               p = Path(path)
-              data = p.read_text()
 
+              if not p.exists():
+                  raise SystemExit(f"File not found: {path}")
+
+              data = p.read_text()
               count = data.count(old)
+
               if count != 1:
                   raise SystemExit(
-                      f"Expected exactly one match in {path}, found {count}"
+                      f"Expected one match in {path}, found {count}"
                   )
 
               p.write_text(data.replace(old, new, 1))
               print("Patched:", path)
 
-          # Optional touchscreen proximity functions.
-          # Strong driver implementations override these weak fallbacks.
-          p = Path(
-              "drivers/misc/mediatek/sensors-1.0/alsps/alspshub/alspshub.c"
+          # Touchscreen proximity fallback functions.
+          path = (
+              "drivers/misc/mediatek/sensors-1.0/alsps/"
+              "alspshub/alspshub.c"
           )
 
+          p = Path(path)
+          if not p.exists():
+              raise SystemExit(f"Missing file: {path}")
+
           data = p.read_text()
-
-          include = "#include <linux/pm_wakeup.h>"
-          if include not in data:
-              raise SystemExit("alspshub include anchor not found")
-
-          if "#include <linux/errno.h>" not in data:
-              data = data.replace(
-                  include,
-                  include + "\n#include <linux/errno.h>\n#include <linux/compiler.h>",
-                  1
-              )
 
           old = """extern int tp_proximity(void);
           extern int32_t nvt_set_proximity_switch(uint8_t proximity_switch);
@@ -148,8 +133,11 @@ jobs:
 
           new = """/*
            * Optional touchscreen proximity hooks.
-           * Real strong driver symbols override these weak fallbacks.
+           * Real driver implementations override weak fallbacks.
            */
+          #include <linux/errno.h>
+          #include <linux/compiler.h>
+
           int __weak tp_proximity(void)
           {
               return 0;
@@ -170,27 +158,27 @@ jobs:
               return -ENODEV;
           }"""
 
-          count = data.count(old)
-          if count != 1:
+          if data.count(old) != 1:
               raise SystemExit(
-                  f"Touchscreen declarations expected once, found {count}"
+                  "Touchscreen extern declarations do not match source"
               )
 
           p.write_text(data.replace(old, new, 1))
-          print("Patched:", p)
+          print("Patched:", path)
 
-          # Optional NVT ESD resume hook.
-          replace_once(
-              "drivers/misc/mediatek/video/mt6765/videox/disp_recovery.c",
+          # NVT ESD fallback.
+          patch_once(
+              "drivers/misc/mediatek/video/mt6765/videox/"
+              "disp_recovery.c",
               "extern void nvt_ts_esd_resume(int flag);",
               """void __weak nvt_ts_esd_resume(int flag)
           {
-              /* No NVT touchscreen ESD hook linked. */
+              /* Optional NVT ESD resume hook. */
           }"""
           )
 
-          # Reuse the boot mode already read from the device tree.
-          replace_once(
+          # Use boot mode already stored in charger driver info.
+          patch_once(
               "drivers/power/supply/mt6357-charger-type.c",
               "boot_mode = get_boot_mode();",
               "boot_mode = info->bootmode;"
@@ -204,6 +192,7 @@ jobs:
 
           export ARCH=arm64
           export SUBARCH=arm64
+          export PATH="$GITHUB_WORKSPACE/toolchain/clang/bin:$PATH"
 
           make O=out "$DEFCONFIG"
 
@@ -227,7 +216,7 @@ jobs:
           export ARCH=arm64
           export SUBARCH=arm64
 
-          export PATH="$GITHUB_WORKSPACE/toolchain/clang/bin:$GITHUB_WORKSPACE/toolchain/gcc64/bin:$GITHUB_WORKSPACE/toolchain/gcc32/bin:$PATH"
+          export PATH="$GITHUB_WORKSPACE/toolchain/clang/bin:$PATH"
 
           make -j"$(nproc)" O=out \
             ARCH=arm64 \
@@ -238,8 +227,8 @@ jobs:
             OBJCOPY=llvm-objcopy \
             OBJDUMP=llvm-objdump \
             STRIP=llvm-strip \
-            CROSS_COMPILE=aarch64-linux-android- \
-            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             Image.gz-dtb 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
@@ -255,9 +244,8 @@ jobs:
           cp kernel/out/arch/arm64/boot/Image.gz-dtb \
             artifacts/Image.gz-dtb
 
-          cp kernel-config.txt artifacts/
-
-          cp build.log artifacts/
+          cp kernel-config.txt artifacts/kernel-config.txt
+          cp build.log artifacts/build.log
 
       - name: Upload build results and logs
         if: always()
@@ -271,4 +259,3 @@ jobs:
             kernel/out/.config
           if-no-files-found: warn
           retention-days: 7
-          
