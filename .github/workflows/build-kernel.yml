@@ -97,6 +97,72 @@ jobs:
           cd KernelSU
           git log -1 --oneline
 
+          
+      - name: Add BakaSU execveat hook
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          p = Path("fs/exec.c")
+          s = p.read_text()
+
+          if "ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags)" in s:
+              print("BakaSU execveat hook already exists")
+              raise SystemExit(0)
+
+          pattern = re.compile(
+              r'(static\s+int\s+do_execveat_common\s*'
+              r'\(\s*int\s+fd,\s*struct\s+filename\s+\*filename,\s*'
+              r'struct\s+user_arg_ptr\s+argv,\s*'
+              r'struct\s+user_arg_ptr\s+envp,\s*'
+              r'int\s+flags\s*\)\s*\{)'
+          )
+
+          match = pattern.search(s)
+
+          if not match:
+              raise SystemExit(
+                  "Cannot find Linux 4.19 do_execveat_common() signature"
+              )
+
+          declaration = """
+          #ifdef CONFIG_KSU_MANUAL_HOOK
+          extern int ksu_handle_execveat(
+              int *fd,
+              struct filename **filename_ptr,
+              void *argv,
+              void *envp,
+              int *flags
+          );
+          #endif
+
+          """
+
+          if "extern int ksu_handle_execveat(" not in s:
+              s = s[:match.start()] + declaration + s[match.start():]
+              match = pattern.search(s)
+
+          hook = """
+          #ifdef CONFIG_KSU_MANUAL_HOOK
+              ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
+          #endif
+          """
+
+          pos = match.end()
+          s = s[:pos] + hook + s[pos:]
+
+          p.write_text(s)
+
+          print("BakaSU execveat hook successfully added")
+          PY
+
+          grep -n "ksu_handle_execveat" fs/exec.c
+          
+
       - name: Configure kernel
         working-directory: kernel
         run: |
